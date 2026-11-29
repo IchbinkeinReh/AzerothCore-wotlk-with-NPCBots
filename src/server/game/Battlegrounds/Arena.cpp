@@ -142,11 +142,11 @@ void Arena::AddPlayer(Player* player)
 //npcbot
 void Arena::AddBot(Creature* bot)
 {
-    ASSERT(bot->IsNPCBot() && !bot->IsFreeBot());
+    ASSERT(bot->IsNPCBot());
 
     bool const isInBattleground = IsPlayerInBattleground(bot->GetGUID());
     Battleground::AddBot(bot);
-    TeamId botteamid = bot->GetBotOwner()->GetBgTeamId();
+    TeamId botteamid = GetBotTeamId(bot->GetGUID());
 
     if (!isInBattleground)
         BotScores[bot->GetEntry()] = new ArenaScore(bot->GetGUID(), botteamid);
@@ -242,6 +242,10 @@ void Arena::RemovePlayerAtLeave(Player* player)
 
             if (winnerArenaTeam && loserArenaTeam && winnerArenaTeam != loserArenaTeam)
                 loserArenaTeam->MemberLost(player, GetArenaMatchmakerRating(GetOtherTeamId(teamId)));
+            //npcbot: leaving a match against a bot team is a loss too
+            else if (loserArenaTeam && !GetArenaTeamIdForTeam(GetOtherTeamId(teamId)))
+                loserArenaTeam->MemberLost(player, GetArenaMatchmakerRating(GetOtherTeamId(teamId)));
+            //end npcbot
         }
     }
 
@@ -291,6 +295,15 @@ void Arena::CheckWinConditions()
 
 void Arena::EndBattleground(TeamId winnerTeamId)
 {
+    //npcbot: the team of wandering bots has no arena team, only the player team is rated
+    if (isRated() && (!GetArenaTeamIdForTeam(TEAM_ALLIANCE) || !GetArenaTeamIdForTeam(TEAM_HORDE)))
+    {
+        EndRatedMatchAgainstBots(winnerTeamId);
+        Battleground::EndBattleground(winnerTeamId);
+        return;
+    }
+    //end npcbot
+
     if (isRated())
     {
         uint32 startDelay = GetStartDelayTime();
@@ -468,3 +481,83 @@ void Arena::EndBattleground(TeamId winnerTeamId)
     // end battleground
     Battleground::EndBattleground(winnerTeamId);
 }
+
+//npcbot
+// Rates the arena team like the rated branch of EndBattleground() does, against the bot team's matchmaker rating,
+// which is the arena team's own from when it queued. Arena logs are skipped, they need both arena teams.
+void Arena::EndRatedMatchAgainstBots(TeamId winnerTeamId)
+{
+    TeamId teamId = GetArenaTeamIdForTeam(TEAM_ALLIANCE) ? TEAM_ALLIANCE : TEAM_HORDE;
+    TeamId botTeamId = GetOtherTeamId(teamId);
+    ArenaTeam* arenaTeam = sArenaTeamMgr->GetArenaTeamById(GetArenaTeamIdForTeam(teamId));
+    if (!arenaTeam)
+        return;
+
+    uint32 startDelay = GetStartDelayTime();
+    bool bValidArena = GetStatus() == STATUS_IN_PROGRESS && GetStartTime() >= startDelay + 15000; // only if arena lasted at least 15 secs
+    bool won = winnerTeamId == teamId;
+
+    uint32 matchmakerRating = GetArenaMatchmakerRating(teamId);
+    uint32 botMatchmakerRating = GetArenaMatchmakerRating(botTeamId);
+    int32 ratingChange = 0;
+    int32 matchmakerChange = 0;
+
+    if (winnerTeamId == TEAM_NEUTRAL) // no winner after 45+2 minutes
+    {
+        ratingChange = ARENA_TIMELIMIT_POINTS_LOSS;
+        arenaTeam->FinishGame(ARENA_TIMELIMIT_POINTS_LOSS, GetBgMap());
+    }
+    else if (won)
+        matchmakerChange = bValidArena ? arenaTeam->WonAgainst(matchmakerRating, botMatchmakerRating, ratingChange, GetBgMap()) : 0;
+    else
+        matchmakerChange = arenaTeam->LostAgainst(matchmakerRating, botMatchmakerRating, ratingChange, GetBgMap());
+
+    SetArenaMatchmakerRating(teamId, matchmakerRating + matchmakerChange);
+
+    // bg team that the client expects is different to TeamId: alliance 1, horde 0
+    _arenaTeamScores[teamId == TEAM_ALLIANCE ? PVP_TEAM_ALLIANCE : PVP_TEAM_HORDE].Assign(ratingChange, matchmakerRating, arenaTeam->GetName());
+    _arenaTeamScores[teamId == TEAM_ALLIANCE ? PVP_TEAM_HORDE : PVP_TEAM_ALLIANCE].Assign(0, botMatchmakerRating, "NPCBots");
+
+    uint8 aliveWinners = GetAlivePlayersCountByTeam(winnerTeamId);
+
+    for (auto const& [playerGuid, player] : GetPlayers())
+    {
+        if (player->GetBgTeamId() != teamId)
+            continue;
+
+        if (won)
+        {
+            if (bValidArena)
+            {
+                // update achievement BEFORE personal rating update
+                uint32 rating = player->GetArenaPersonalRating(arenaTeam->GetSlot());
+                player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_WIN_RATED_ARENA, rating ? rating : 1);
+                player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_WIN_ARENA, GetMapId(), 0, player);
+
+                // Last standing - Rated 5v5 arena & be solely alive player
+                if (GetArenaType() == ARENA_TYPE_5v5 && aliveWinners == 1 && player->IsAlive())
+                    player->CastSpell(player, SPELL_LAST_MAN_STANDING, true);
+
+                if (sScriptMgr->OnBeforeArenaTeamMemberUpdate(arenaTeam, player, true, botMatchmakerRating, matchmakerChange))
+                    arenaTeam->MemberWon(player, botMatchmakerRating, matchmakerChange);
+            }
+        }
+        else
+        {
+            if (sScriptMgr->OnBeforeArenaTeamMemberUpdate(arenaTeam, player, false, botMatchmakerRating, matchmakerChange))
+                arenaTeam->MemberLost(player, botMatchmakerRating, matchmakerChange);
+
+            // Arena lost => reset the win_rated_arena having the "no_lose" condition
+            player->ResetAchievementCriteria(ACHIEVEMENT_CRITERIA_CONDITION_NO_LOSE, 0);
+        }
+
+        player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_PLAY_ARENA, GetMapId());
+    }
+
+    if (!won || bValidArena)
+    {
+        arenaTeam->SaveToDB();
+        arenaTeam->NotifyStatsChanged();
+    }
+}
+//end npcbot

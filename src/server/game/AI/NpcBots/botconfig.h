@@ -64,6 +64,8 @@ public:
     static bool IsFoodInterruptedByMovement();
     static bool FilterRaces();
     static bool IsBotGenerationEnabledBGs();
+    static bool IsBotGenerationEnabledArenas(bool rated);
+    static bool IsRatedArenaEnabledForBots();
     static bool IsBotLevelCappedByConfigBG();
     static bool IsBotLevelCappedByConfigBGFirstPlayer();
     static bool IsBotGenerationEnabledWorldMapId(uint32 mapId);

@@ -65,6 +65,10 @@ private:
     void RemovePlayerAtLeave(Player* player) override;
     void CheckWinConditions() override;
     void EndBattleground(TeamId winnerTeamId) override;
+
+    //npcbot
+    void EndRatedMatchAgainstBots(TeamId winnerTeamId);
+    //end npcbot
 };
 
 #endif // ACORE_ARENA_H

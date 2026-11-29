@@ -5192,6 +5192,17 @@ NpcBot.Enable.Arena         = 0
 NpcBot.Enable.DungeonFinder = 1
 
 #
+#    NpcBot.Enable.RatedArena
+#        Description: Allow a player's bots to fill the free slots of their arena team in rated arena matches,
+#                     e.g. one player and one bot queueing for 2v2. All players of the group still have to be
+#                     members of the arena team. Bots don't get a personal rating.
+#        Note:        Requires NpcBot.Enable.Arena = 1.
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+
+NpcBot.Enable.RatedArena    = 0
+
+#
 #    NpcBot.DisableInstances
 #        Description: When NpcBot.Enable.Dungeon or/and NpcBot.Enable.Raid options are set to 1
 #                     excludes certain instance map ids, preventing bots from entering those maps
@@ -5962,6 +5973,29 @@ NpcBot.WanderingBots.BG.TargetTeamPlayersCount.AB = 12
 NpcBot.WanderingBots.BG.TargetTeamPlayersCount.EY = 12
 NpcBot.WanderingBots.BG.TargetTeamPlayersCount.SA = 0
 NpcBot.WanderingBots.BG.TargetTeamPlayersCount.IC = 0
+
+#
+#    NpcBot.WanderingBots.Arena.Enable
+#        Description: Allow wandering bots generation for arena skirmishes. Bots fill both teams up to the arena
+#                     size, a player queueing alone for 3v3 gets two bot teammates and three bot opponents.
+#        Note:        Bots are temporarily borrowed from non-spawned bots pool, at least the arena size of bots of
+#                     each faction has to be spare.
+#        Default:     0 - (Disabled)
+#                     1 - (Enable)
+
+NpcBot.WanderingBots.Arena.Enable = 0
+
+#
+#    NpcBot.WanderingBots.Arena.Rated.Enable
+#        Description: Allow wandering bots generation for rated arena matches. An arena team that queues while no
+#                     other team is waiting gets a team of bots of the other faction as opponents. The bot team has
+#                     the matchmaker rating of the queued team, so rating, matchmaker rating, personal rating and
+#                     games played change as they would against another arena team.
+#        Note:        Bots are temporarily borrowed from non-spawned bots pool.
+#        Default:     0 - (Disabled)
+#                     1 - (Enable)
+
+NpcBot.WanderingBots.Arena.Rated.Enable = 0
 
 #
 #    NpcBot.WanderingBots.Classes.<Class>.Enable

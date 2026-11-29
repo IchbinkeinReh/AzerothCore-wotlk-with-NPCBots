@@ -190,8 +190,8 @@ GroupQueueInfo* BattlegroundQueue::AddGroup(Player* leader, Group* group, Battle
             m_QueuedPlayers[member->GetGUID()] = ginfo;
             ginfo->Players.emplace(member->GetGUID());
         });
-        //npcbot: queue bots (bg only)
-        if (!arenaTeamId)
+        //npcbot: queue bots (bg, skirmish, free slots of a rated arena team if enabled)
+        if (!arenaTeamId || BotCfg::IsRatedArenaEnabledForBots())
         {
             for (GroupBotReference* itr = group->GetFirstBotMember(); itr != nullptr; itr = itr->next())
             {
@@ -225,7 +225,7 @@ GroupQueueInfo* BattlegroundQueue::AddGroup(Player* leader, Group* group, Battle
         SendMessageBGQueue(leader, bg, bracketEntry);
 
     //npcbot: try to queue wandering bots
-    if (!isRated && !isPremade && !arenaType && !arenaTeamId && !sBattlegroundMgr->isTesting())
+    if (!isPremade && (arenaType ? !sBattlegroundMgr->isArenaTesting() : !isRated && !arenaTeamId && !sBattlegroundMgr->isTesting()))
     {
         if (!BotDataMgr::GenerateBattlegroundBots(leader, group, this, bracketEntry, ginfo))
         {
@@ -241,7 +241,13 @@ GroupQueueInfo* BattlegroundQueue::AddGroup(Player* leader, Group* group, Battle
 //npcbot
 GroupQueueInfo* BattlegroundQueue::AddBotAsGroup(ObjectGuid guid, TeamId teamId, BattlegroundTypeId bgTypeId, PvPDifficultyEntry const* bracketEntry, uint8 arenaType, bool isRated, uint32 arenaRating, uint32 matchmakerRating, uint32 arenaTeamId, uint32 opponentsArenaTeamId)
 {
-    ASSERT(guid.IsCreature());
+    return AddBotsAsGroup({ guid }, teamId, bgTypeId, bracketEntry, arenaType, isRated, arenaRating, matchmakerRating, arenaTeamId, opponentsArenaTeamId);
+}
+
+// a team of wandering bots for a rated arena queues as one group, like an arena team
+GroupQueueInfo* BattlegroundQueue::AddBotsAsGroup(std::vector<ObjectGuid> const& guids, TeamId teamId, BattlegroundTypeId bgTypeId, PvPDifficultyEntry const* bracketEntry, uint8 arenaType, bool isRated, uint32 arenaRating, uint32 matchmakerRating, uint32 arenaTeamId, uint32 opponentsArenaTeamId)
+{
+    ASSERT(!guids.empty());
 
     BattlegroundBracketId bracketId = bracketEntry->GetBracketId();
 
@@ -276,9 +282,13 @@ GroupQueueInfo* BattlegroundQueue::AddBotAsGroup(ObjectGuid guid, TeamId teamId,
     ginfo->BracketId = bracketId;
     ginfo->GroupType = index;
 
-    ASSERT(m_QueuedPlayers.count(guid) == 0);
-    m_QueuedPlayers[guid] = ginfo;
-    ginfo->Players.emplace(guid);
+    for (ObjectGuid guid : guids)
+    {
+        ASSERT(guid.IsCreature());
+        ASSERT(m_QueuedPlayers.count(guid) == 0);
+        m_QueuedPlayers[guid] = ginfo;
+        ginfo->Players.emplace(guid);
+    }
 
     //add GroupInfo to m_QueuedGroups
     m_QueuedGroups[bracketId][index].push_back(ginfo);
@@ -287,7 +297,7 @@ GroupQueueInfo* BattlegroundQueue::AddBotAsGroup(ObjectGuid guid, TeamId teamId,
     if (!bg)
         return ginfo;
 
-    if (!isRated && sWorld->getBoolConfig(CONFIG_BATTLEGROUND_QUEUE_ANNOUNCER_ENABLE))
+    if (!isRated && !arenaType && sWorld->getBoolConfig(CONFIG_BATTLEGROUND_QUEUE_ANNOUNCER_ENABLE))
     {
         BattlegroundBracketId bracketId = bracketEntry->GetBracketId();
         std::string const& bgName = bg->GetName();

@@ -73,6 +73,7 @@ static bool _enableNpcBotsDungeons;
 static bool _enableNpcBotsRaids;
 static bool _enableNpcBotsBGs;
 static bool _enableNpcBotsArenas;
+static bool _enableNpcBotsRatedArenas;
 static bool _enableDungeonFinder;
 static bool _enableDungeonFinderBotsGen;
 static bool _enableNpcBotsPremade;
@@ -133,6 +134,8 @@ static bool _enableclass_wander_cryptlord;
 static bool _enrageOnDismiss;
 static bool _botStatLimits;
 static bool _enableWanderingBotsBG;
+static bool _enableWanderingBotsArena;
+static bool _enableWanderingBotsRatedArena;
 static bool _enableConfigLevelCapBG;
 static bool _enableConfigLevelCapBGFirst;
 static bool _bothk_enable;
@@ -455,6 +458,7 @@ private:
         _enableNpcBotsRaids             = sConfigMgr->GetBoolDefault("NpcBot.Enable.Raid", false);
         _enableNpcBotsBGs               = sConfigMgr->GetBoolDefault("NpcBot.Enable.BG", false);
         _enableNpcBotsArenas            = sConfigMgr->GetBoolDefault("NpcBot.Enable.Arena", false);
+        _enableNpcBotsRatedArenas       = sConfigMgr->GetBoolDefault("NpcBot.Enable.RatedArena", false);
         _enableDungeonFinder            = sConfigMgr->GetBoolDefault("NpcBot.Enable.DungeonFinder", true);
         _enableDungeonFinderBotsGen     = sConfigMgr->GetBoolDefault("NpcBot.DungeonBots.Enable", false);
         _enableNpcBotsPremade           = sConfigMgr->GetBoolDefault("NpcBot.Premade.Enable", false);
@@ -604,6 +608,8 @@ private:
         _openaiEmotes                   = sConfigMgr->GetBoolDefault("NpcBot.Chatter.OpenAI.Emotes", true);
         _mult_xpgain_wanderer           = sConfigMgr->GetFloatDefault("NpcBot.WanderingBots.Continents.XPGain", 1.0f);
         _enableWanderingBotsBG          = sConfigMgr->GetBoolDefault("NpcBot.WanderingBots.BG.Enable", false);
+        _enableWanderingBotsArena       = sConfigMgr->GetBoolDefault("NpcBot.WanderingBots.Arena.Enable", false);
+        _enableWanderingBotsRatedArena  = sConfigMgr->GetBoolDefault("NpcBot.WanderingBots.Arena.Rated.Enable", false);
         _enableConfigLevelCapBG         = sConfigMgr->GetBoolDefault("NpcBot.WanderingBots.BG.CapLevel", false);
         _enableConfigLevelCapBGFirst    = sConfigMgr->GetBoolDefault("NpcBot.WanderingBots.BG.CapLevelByFirstPlayer", false);
         _targetBGPlayersPerTeamCount_AV = sConfigMgr->GetIntDefault("NpcBot.WanderingBots.BG.TargetTeamPlayersCount.AV", 30);
@@ -1181,6 +1187,14 @@ bool BotCfg::FilterRaces()
 bool BotCfg::IsBotGenerationEnabledBGs()
 {
     return _enableWanderingBotsBG;
+}
+bool BotCfg::IsBotGenerationEnabledArenas(bool rated)
+{
+    return rated ? _enableWanderingBotsRatedArena : _enableWanderingBotsArena;
+}
+bool BotCfg::IsRatedArenaEnabledForBots()
+{
+    return _enableNpcBotsArenas && _enableNpcBotsRatedArenas;
 }
 bool BotCfg::IsBotLevelCappedByConfigBG()
 {

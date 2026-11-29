@@ -966,8 +966,8 @@ void WorldSession::HandleBattlemasterJoinArena(WorldPacket& recvData)
                 return;
             }
 
-            //npcbot: do not allow bots in rated matches
-            if (have_bots_in_group)
+            //npcbot: do not allow bots in rated matches unless they may fill the free slots of the arena team
+            if (have_bots_in_group && !BotCfg::IsRatedArenaEnabledForBots())
             {
                 WorldPacket data;
                 sBattlegroundMgr->BuildGroupJoinedBattlegroundPacket(&data, ERR_BATTLEGROUND_JOIN_TIMED_OUT);

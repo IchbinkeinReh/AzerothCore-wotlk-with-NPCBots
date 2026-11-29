@@ -6013,7 +6013,7 @@ void bot_ai::_updateMountedState()
 
     if (IAmFree())
     {
-        if (!IsWanderer() || me->GetLevel() < BotCfg::GetNpcBotMountLevel60() || me->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE) ||
+        if (!IsWanderer() || me->GetMap()->IsBattleArena() || me->GetLevel() < BotCfg::GetNpcBotMountLevel60() || me->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE) ||
             Feasting() || GetHealthPCT(me) < 80 || (CanDrink() && me->GetMaxPower(POWER_MANA) > 1 && GetManaPCT(me) < 70))
             return;
     }
@@ -15938,7 +15938,8 @@ void bot_ai::JustDied(Unit* u)
 
     if (IsWanderer() && me->GetMap()->IsBattlegroundOrArena())
     {
-        if (Battleground const* bg = GetBG())
+        // no graveyard in an arena, dead stays dead until the match ends
+        if (Battleground const* bg = me->GetMap()->IsBattleground() ? GetBG() : nullptr)
         {
             if (GraveyardStruct const* gy = bg->GetClosestGraveyardForBot(me))
             {
@@ -16019,7 +16020,8 @@ void bot_ai::KilledUnit(Unit* u)
     }
 
     //handle BG kill BvP, BvB, BvC
-    if (me->GetMap()->IsBattleground())
+    //in arenas only for free bots, an owned bot's kill is already its owner's (Unit::Kill())
+    if (me->GetMap()->IsBattleground() || (IAmFree() && me->GetMap()->IsBattleArena()))
     {
         Battleground* bg = GetBG();
         //could be removed from BG
@@ -18643,6 +18645,10 @@ void bot_ai::UpdateReviveTimer(uint32 diff)
     {
         if (IAmFree())
         {
+            // dead stays dead in an arena, the match end revives
+            if (me->GetMap()->IsBattleArena())
+                return;
+
             BotMgr::ReviveBot(me);
 
             if (IsWanderer())
@@ -20518,19 +20524,15 @@ void bot_ai::OnBotEnterBattleground()
 {
     Battleground* bg = ASSERT_NOTNULL(GetBG());
 
-    if (bg->GetStatus() != STATUS_IN_PROGRESS && IsWanderer())
+    if ((bg->GetStatus() != STATUS_IN_PROGRESS || bg->isArena()) && IsWanderer())
     {
+        TeamId myTeamId = bg->GetBotTeamId(me->GetGUID());
         BotWPFlags myTeamSpawnFlags;
-        if (bg->isArena())
-            myTeamSpawnFlags = BotWPFlags::BOTWP_FLAG_SPAWN;
-        else
+        switch (myTeamId)
         {
-            switch (bg->GetBotTeamId(me->GetGUID()))
-            {
-                case TEAM_ALLIANCE: myTeamSpawnFlags = BotWPFlags::BOTWP_FLAG_ALLIANCE_SPAWN_POINT; break;
-                case TEAM_HORDE:    myTeamSpawnFlags = BotWPFlags::BOTWP_FLAG_HORDE_SPAWN_POINT;    break;
-                default:            myTeamSpawnFlags = BotWPFlags::BOTWP_FLAG_SPAWN;                break;
-            }
+            case TEAM_ALLIANCE: myTeamSpawnFlags = BotWPFlags::BOTWP_FLAG_ALLIANCE_SPAWN_POINT; break;
+            case TEAM_HORDE:    myTeamSpawnFlags = BotWPFlags::BOTWP_FLAG_HORDE_SPAWN_POINT;    break;
+            default:            myTeamSpawnFlags = BotWPFlags::BOTWP_FLAG_SPAWN;                break;
         }
 
         uint32 mapId = bg->GetBgMap()->GetId();
@@ -20548,6 +20550,31 @@ void bot_ai::OnBotEnterBattleground()
             }
         });
 
+        if (bg->isArena())
+        {
+            // arena bots are spawned before the arena is picked, their travel node may be on another arena map
+            if (startNode)
+            {
+                _travel_node_last = nullptr;
+                _travel_node_cur = startNode;
+                homepos.Relocate(startNode);
+            }
+            else
+                BOT_LOG_ERROR("npcbots", "Bot {} ({}) found no start node in arena {} (map {})", me->GetName(), me->GetEntry(), uint32(bg->GetBgTypeID()), mapId);
+
+            uint32 flag_spell = myTeamId == TEAM_ALLIANCE ?
+                BotDataMgr::GetTeamIdForFaction(me->GetFaction()) == TEAM_HORDE ? ARENA_FLAG_TEAM_H_GOLD : ARENA_FLAG_TEAM_A_GOLD :
+                BotDataMgr::GetTeamIdForFaction(me->GetFaction()) == TEAM_HORDE ? ARENA_FLAG_TEAM_H_GREEN : ARENA_FLAG_TEAM_A_GREEN;
+            me->CastSpell(me, flag_spell, true);
+
+            // the gates opened before this bot arrived, the others were let go at the start
+            if (bg->GetStatus() == STATUS_IN_PROGRESS)
+            {
+                RemoveBotCommandState(BOT_COMMAND_STAY);
+                return;
+            }
+        }
+
         SetBotCommandState(BOT_COMMAND_STAY);
         if (startNode)
         {
@@ -20555,7 +20582,8 @@ void bot_ai::OnBotEnterBattleground()
             {
                 wpc->SetTempSummonType(TEMPSUMMON_TIMED_DESPAWN);
                 float angle = bg->GetBgTypeID() == BATTLEGROUND_WS ? frand(float(M_PI * 0.75), float(M_PI * 1.25)) : frand(0.001f, float(M_PI * 1.995));
-                Position myStartPos = wpc->GetFirstCollisionPosition(bg->GetBgTypeID() == BATTLEGROUND_EY ? frand(6.0f, 8.0f) : frand(5.0f, 20.0f), angle);
+                float dist = bg->isArena() ? frand(1.0f, 4.0f) : bg->GetBgTypeID() == BATTLEGROUND_EY ? frand(6.0f, 8.0f) : frand(5.0f, 20.0f);
+                Position myStartPos = wpc->GetFirstCollisionPosition(dist, angle);
                 BotMovement(BOT_MOVE_POINT, &myStartPos);
             }
         }

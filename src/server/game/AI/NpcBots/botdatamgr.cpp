@@ -160,13 +160,6 @@ public:
         BotDataMgr::DespawnWandererBot(_botGUID.GetEntry());
     }
 
-    void AbortAll()
-    {
-        BOT_LOG_ERROR("npcbots", "BotBattlegroundEnterEvent: Aborting ALL bots by {} bg {}!", _playerGUID.GetCounter(), uint32(_bgQueueTypeId));
-        AbortMe();
-        botBGJoinEvents.at(_playerGUID).KillAllEvents(false);
-    }
-
     bool Execute(uint64 e_time, uint32 /*p_time*/) override
     {
         if (e_time >= _removeTime)
@@ -184,7 +177,7 @@ public:
 
             if (!bg || bg->GetPlayersCountByTeam(TEAM_ALLIANCE) + bg->GetPlayersCountByTeam(TEAM_HORDE) >= bg->GetMaxPlayersPerTeam() * 2)
             {
-                AbortAll();
+                AbortMe();
                 return true;
             }
 
@@ -211,7 +204,7 @@ public:
             }))
                 botBGJoinEvents.at(_playerGUID).AddEventAtOffset(new BotBattlegroundEnterEvent(_playerGUID, _botGUID, _bgQueueTypeId, _bgTypeId, _removeTime), 2s);
             else
-                AbortAll();
+                AbortMe();
         }
 
         return true;
@@ -2535,18 +2528,87 @@ void BotDataMgr::GenerateDungeonBots(Player const* leader, Group const* group, M
         BOT_LOG_WARN("npcbots", "DungeonBots: Failed to spawn {} bots", bots_to_generate_count);
 }
 
+// Arena maps have no wander nodes in the DB. Each arena without any gets one spawn node per team at the team's start
+// position, linked to each other, so generated bots can spawn for an arena and cross it like a battleground.
+// Returns the map to spawn the bots on until their arena is known, 0 if no arena has nodes.
+static uint32 PrepareArenaWanderNodes()
+{
+    uint32 spawnMapId = 0;
+    for (BattlegroundTypeId arenaTypeId : { BATTLEGROUND_NA, BATTLEGROUND_BE, BATTLEGROUND_RL, BATTLEGROUND_DS, BATTLEGROUND_RV })
+    {
+        Battleground const* arena = sBattlegroundMgr->GetBattlegroundTemplate(arenaTypeId);
+        if (!arena)
+            continue;
+
+        uint32 mapId = arena->GetMapId();
+        if (!WanderNode::GetMapWPsCount(mapId))
+        {
+            // the start rooms may lack area data, the arena map's zone will do then
+            AreaTableEntry const* mapZone = nullptr;
+            for (AreaTableEntry const* area : sAreaTableStore)
+            {
+                if (area->mapid == mapId && !area->zone)
+                {
+                    mapZone = area;
+                    break;
+                }
+            }
+
+            std::array<std::pair<uint32, uint32>, PVP_TEAMS_COUNT> zoneAndAreaIds{};
+            for (TeamId teamId : { TEAM_ALLIANCE, TEAM_HORDE })
+            {
+                Position const* pos = arena->GetTeamStartPosition(teamId);
+                auto& [zoneId, areaId] = zoneAndAreaIds[teamId];
+                sMapMgr->GetZoneAndAreaId(PHASEMASK_NORMAL, zoneId, areaId, mapId, pos->GetPositionX(), pos->GetPositionY(), pos->GetPositionZ());
+                if ((!sAreaTableStore.LookupEntry(zoneId) || !sAreaTableStore.LookupEntry(areaId)) && mapZone)
+                    zoneId = areaId = mapZone->ID;
+            }
+            bool zonesFound = std::ranges::all_of(zoneAndAreaIds, [](std::pair<uint32, uint32> const& ids) {
+                return sAreaTableStore.LookupEntry(ids.first) && sAreaTableStore.LookupEntry(ids.second);
+            });
+            if (!zonesFound)
+            {
+                BOT_LOG_ERROR("npcbots", "No zone found at a start position of arena {} '{}' (map {}), bots can't play there",
+                    uint32(arenaTypeId), arena->GetName(), mapId);
+                continue;
+            }
+
+            std::array<WanderNode*, PVP_TEAMS_COUNT> startNodes{};
+            for (TeamId teamId : { TEAM_ALLIANCE, TEAM_HORDE })
+            {
+                Position const* pos = arena->GetTeamStartPosition(teamId);
+                auto const& [zoneId, areaId] = zoneAndAreaIds[teamId];
+                WanderNode* wp = new WanderNode(++WanderNode::nextWPId, mapId, pos->GetPositionX(), pos->GetPositionY(), pos->GetPositionZ(),
+                    pos->GetOrientation(), zoneId, areaId, Acore::StringFormat("{} {} start", arena->GetName(), teamId == TEAM_ALLIANCE ? "gold" : "green"));
+                // bots run from their start to the other team's
+                wp->SetFlags(BotWPFlags::BOTWP_FLAG_MOVEMENT_IGNORES_FACTION |
+                    (teamId == TEAM_ALLIANCE ? BotWPFlags::BOTWP_FLAG_ALLIANCE_SPAWN_POINT : BotWPFlags::BOTWP_FLAG_HORDE_SPAWN_POINT));
+                startNodes[teamId] = wp;
+            }
+            startNodes[TEAM_ALLIANCE]->Link({ startNodes[TEAM_HORDE], 0 });
+            startNodes[TEAM_HORDE]->Link({ startNodes[TEAM_ALLIANCE], 0 });
+        }
+
+        if (!spawnMapId)
+            spawnMapId = mapId;
+    }
+    return spawnMapId;
+}
+
 bool BotDataMgr::GenerateBattlegroundBots(Player const* groupLeader, [[maybe_unused]] Group const* group, BattlegroundQueue* queue, PvPDifficultyEntry const* bracketEntry, GroupQueueInfo const* gqinfo)
 {
-    if (!BotCfg::IsBotGenerationEnabledBGs())
-        return true;
-
     BattlegroundTypeId bgTypeId = gqinfo->BgTypeId;
     uint8 atype = gqinfo->ArenaType;
+    bool rated = gqinfo->IsRated;
+
+    if (atype ? !BotCfg::IsBotGenerationEnabledArenas(rated) : !BotCfg::IsBotGenerationEnabledBGs())
+        return true;
+
     uint32 ammr = gqinfo->ArenaMatchmakerRating;
     BattlegroundBracketId bracketId = bracketEntry->GetBracketId();
     BattlegroundQueueTypeId bgqTypeId = sBattlegroundMgr->BGQueueTypeId(bgTypeId, atype);
 
-    uint32 tarteamplayers = BotCfg::GetBGTargetTeamPlayersCount(bgTypeId);
+    uint32 tarteamplayers = atype ? atype : BotCfg::GetBGTargetTeamPlayersCount(bgTypeId);
 
     if (tarteamplayers == 0)
     {
@@ -2586,8 +2648,8 @@ bool BotDataMgr::GenerateBattlegroundBots(Player const* groupLeader, [[maybe_unu
     if (!bg_template)
         return false;
 
-    uint32 minteamplayers = bg_template->GetMinPlayersPerTeam();
-    uint32 maxteamplayers = bg_template->GetMaxPlayersPerTeam();
+    uint32 minteamplayers = atype ? atype : bg_template->GetMinPlayersPerTeam();
+    uint32 maxteamplayers = atype ? atype : bg_template->GetMaxPlayersPerTeam();
 
     uint32 normalCount = tarteamplayers;
     RoundToInterval(normalCount, minteamplayers, maxteamplayers);
@@ -2604,6 +2666,17 @@ bool BotDataMgr::GenerateBattlegroundBots(Player const* groupLeader, [[maybe_unu
     {
         for (GroupQueueInfo const* qgr : queue->m_QueuedGroups[bracketId][i])
         {
+            // an arena group is out of the queue once invited, and skirmish and rated groups don't meet
+            if (atype && (qgr->IsInvitedToBGInstanceGUID || qgr->IsRated != rated))
+                continue;
+
+            if (rated && qgr != gqinfo)
+            {
+                BOT_LOG_INFO("npcbots", "[Team waiting] Not generating a bot team for {}v{} rated arena: team {} (leader {}) can play against team {}",
+                    uint32(atype), uint32(atype), gqinfo->ArenaTeamId, groupLeader->GetGUID().GetCounter(), qgr->ArenaTeamId);
+                return true;
+            }
+
             if (qgr->teamId == TEAM_ALLIANCE)
                 queued_players_a += qgr->Players.size();
             else
@@ -2613,6 +2686,13 @@ bool BotDataMgr::GenerateBattlegroundBots(Player const* groupLeader, [[maybe_unu
 
     uint32 needed_bots_count_a = (queued_players_a < tarteamplayers) ? (tarteamplayers - queued_players_a) : 0;
     uint32 needed_bots_count_h = (queued_players_h < tarteamplayers) ? (tarteamplayers - queued_players_h) : 0;
+
+    // a rated team plays as queued, bots only make up its opponents
+    if (rated)
+    {
+        needed_bots_count_a = gqinfo->teamId == TEAM_ALLIANCE ? 0 : tarteamplayers;
+        needed_bots_count_h = gqinfo->teamId == TEAM_HORDE ? 0 : tarteamplayers;
+    }
 
     ASSERT(needed_bots_count_a <= maxteamplayers);
     ASSERT(needed_bots_count_h <= maxteamplayers);
@@ -2648,9 +2728,17 @@ bool BotDataMgr::GenerateBattlegroundBots(Player const* groupLeader, [[maybe_unu
     std::array<NpcBotRegistry, 2> spawned_bots;
     auto& [spawned_bots_a, spawned_bots_h] = spawned_bots;
 
+    // the arena is only picked when the match starts, the bots wait on an arena map until then
+    uint32 spawnMapId = atype ? PrepareArenaWanderNodes() : bg_template->GetMapId();
+    if (!spawnMapId)
+    {
+        BOT_LOG_WARN("npcbots", "No arena has wander nodes, failed to generate bots for {}v{} arena", uint32(atype), uint32(atype));
+        return false;
+    }
+
     if (needed_bots_count_a)
     {
-        if (!sBotGen->GenerateWanderingBotsToSpawn(needed_bots_count_a, bg_template->GetMapId(), ALLIANCE, true, bracketEntry, &spawned_bots_a, spawned_a))
+        if (!sBotGen->GenerateWanderingBotsToSpawn(needed_bots_count_a, spawnMapId, ALLIANCE, true, bracketEntry, &spawned_bots_a, spawned_a))
         {
             BOT_LOG_WARN("npcbots", "Failed to spawn {} ALLIANCE bots for BG {} '{}' queued A {} H {} req A {} H {} spare {}",
                 needed_bots_count_a, uint32(bg_template->GetBgTypeID()), bg_template->GetName().c_str(),
@@ -2663,7 +2751,7 @@ bool BotDataMgr::GenerateBattlegroundBots(Player const* groupLeader, [[maybe_unu
     }
     if (needed_bots_count_h)
     {
-        if (!sBotGen->GenerateWanderingBotsToSpawn(needed_bots_count_h, bg_template->GetMapId(), HORDE, true, bracketEntry, &spawned_bots_h, spawned_h))
+        if (!sBotGen->GenerateWanderingBotsToSpawn(needed_bots_count_h, spawnMapId, HORDE, true, bracketEntry, &spawned_bots_h, spawned_h))
         {
             BOT_LOG_WARN("npcbots", "Failed to spawn {} HORDE bots for BG {} '{}' queued A {} H {} req A {} H {} spare {}",
                 needed_bots_count_h, uint32(bg_template->GetBgTypeID()), bg_template->GetName().c_str(),
@@ -2682,10 +2770,14 @@ bool BotDataMgr::GenerateBattlegroundBots(Player const* groupLeader, [[maybe_unu
         sBattlegroundMgr->ScheduleQueueUpdate(ammr, atype, bgqTypeId, bgTypeId, bracketId);
     }, Seconds(2));
 
+    // arena instances are stored by the arena picked, not by the queued "all arenas" type
+    BattlegroundTypeId enterBgTypeId = atype ? BATTLEGROUND_TYPE_NONE : bgTypeId;
+    uint32 enterSpreadSeconds = atype ? 5 : MINUTE / 2;
     uint8 maxlevel = BotCfg::IsBotLevelCappedByConfigBGFirstPlayer() ? groupLeader->GetLevel() : 0;
     for (NpcBotRegistry const& registry3 : spawned_bots)
     {
         uint32 seconds_delay = 5;
+        std::vector<ObjectGuid> ratedTeam;
         for (Creature const* bot : registry3)
         {
             bot->GetBotAI()->SetBotCommandState(BOT_COMMAND_STAY);
@@ -2694,15 +2786,23 @@ bool BotDataMgr::GenerateBattlegroundBots(Player const* groupLeader, [[maybe_unu
             const_cast<Creature*>(bot)->SetPvP(true);
             if (maxlevel && bot->GetLevel() > maxlevel)
                 const_cast<Creature*>(bot)->SetLevel(maxlevel);
-            queue->AddBotAsGroup(bot->GetGUID(), GetTeamIdForFaction(bot->GetFaction()),
-                bgTypeId, bracketEntry, atype, false, gqinfo->ArenaTeamRating, ammr);
+            if (rated)
+                ratedTeam.push_back(bot->GetGUID());
+            else
+                queue->AddBotAsGroup(bot->GetGUID(), GetTeamIdForFaction(bot->GetFaction()),
+                    bgTypeId, bracketEntry, atype, false, gqinfo->ArenaTeamRating, ammr);
 
-            seconds_delay = std::min<uint32>(uint32(MINUTE * 2), seconds_delay + std::max<uint32>(1u, uint32((MINUTE / 2) / std::max<uint32>(needed_bots_count_a, needed_bots_count_h))));
+            seconds_delay = std::min<uint32>(uint32(MINUTE * 2), seconds_delay + std::max<uint32>(1u, enterSpreadSeconds / std::max<uint32>(needed_bots_count_a, needed_bots_count_h)));
 
-            BotBattlegroundEnterEvent* bbe = new BotBattlegroundEnterEvent(groupLeader->GetGUID(), bot->GetGUID(), bgqTypeId, bgTypeId,
+            BotBattlegroundEnterEvent* bbe = new BotBattlegroundEnterEvent(groupLeader->GetGUID(), bot->GetGUID(), bgqTypeId, enterBgTypeId,
                 botBGJoinEvents[groupLeader->GetGUID()].CalculateTime(Milliseconds(uint32(INVITE_ACCEPT_WAIT_TIME) + uint32(BG_START_DELAY_2M)).count()));
             botBGJoinEvents[groupLeader->GetGUID()].AddEventAtOffset(bbe, Seconds(seconds_delay));
         }
+
+        // the bot team takes the ratings of the queued team, the match counts like one between two even teams
+        if (!ratedTeam.empty())
+            queue->AddBotsAsGroup(ratedTeam, GetTeamIdForFaction((*registry3.begin())->GetFaction()),
+                bgTypeId, bracketEntry, atype, true, gqinfo->ArenaTeamRating, ammr);
     }
 
     return true;

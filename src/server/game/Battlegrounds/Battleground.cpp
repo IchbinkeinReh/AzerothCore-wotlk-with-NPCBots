@@ -2164,6 +2164,7 @@ void Battleground::HandleBotKillPlayer(Creature* killer, Player* victim)
                 UpdateBotScore(teamedBot, SCORE_HONORABLE_KILLS, 1);
         }
     }
+    if (!isArena())
         RewardXPAtKill(killer, victim);
 }
 void Battleground::HandleBotKillBot(Creature* killer, Creature* victim)
