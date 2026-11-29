@@ -14,6 +14,8 @@
 #include "Chat.h"
 #include "CombatPackets.h"
 #include "Config.h"
+#include "DBCStores.h"
+#include "GameObject.h"
 #include "GroupMgr.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
@@ -27,6 +29,7 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "ScriptMgr.h"
+#include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "Tokenize.h"
 #include "Transport.h"
@@ -171,6 +174,178 @@ void BotMgr::SetBotContestedPvP(Creature const* bot)
     bot->GetBotAI()->SetContestedPvP();
 }
 
+bool BotMgr::HandleBotDuelRequest(Spell* spell, uint8 effIndex, Player* challenger, Creature* bot)
+{
+    bot_ai* ai = bot->GetBotAI();
+    if (!ai || challenger->duel || challenger->GetBotMgr()->GetDuelBotGuid() || !ai->CanAcceptDuel(challenger))
+    {
+        spell->SendCastResult(SPELL_FAILED_BAD_TARGETS);
+        return false;
+    }
+
+    // players can only fight a duel in zones with this flag
+    AreaTableEntry const* challengerAreaEntry = sAreaTableStore.LookupEntry(challenger->GetAreaId());
+    AreaTableEntry const* botAreaEntry = sAreaTableStore.LookupEntry(bot->GetAreaId());
+    if ((challengerAreaEntry && !(challengerAreaEntry->flags & AREA_FLAG_ALLOW_DUELS)) ||
+        (botAreaEntry && !(botAreaEntry->flags & AREA_FLAG_ALLOW_DUELS)))
+    {
+        spell->SendCastResult(SPELL_FAILED_NO_DUELING);
+        return false;
+    }
+
+    // duel flag, as for a duel between players
+    SpellInfo const* spellInfo = spell->GetSpellInfo();
+    uint32 gameobject_id = spellInfo->Effects[effIndex].MiscValue;
+    GameObject* arbiter = sObjectMgr->IsGameObjectStaticTransport(gameobject_id) ? new StaticTransport() : new GameObject();
+
+    Map* map = challenger->GetMap();
+    G3D::Quat rotation = G3D::Quat::fromAxisAngleRotation(G3D::Vector3::unitZ(), challenger->GetOrientation());
+    if (!arbiter->Create(map->GenerateLowGuid<HighGuid::GameObject>(), gameobject_id, map, challenger->GetPhaseMask(),
+        challenger->GetPositionX() + (bot->GetPositionX() - challenger->GetPositionX()) / 2,
+        challenger->GetPositionY() + (bot->GetPositionY() - challenger->GetPositionY()) / 2,
+        challenger->GetPositionZ(), challenger->GetOrientation(), rotation, 0, GO_STATE_READY))
+    {
+        delete arbiter;
+        return false;
+    }
+
+    arbiter->SetUInt32Value(GAMEOBJECT_FACTION, challenger->GetFaction());
+    arbiter->SetUInt32Value(GAMEOBJECT_LEVEL, challenger->GetLevel() + 1);
+    int32 duration = spellInfo->GetDuration();
+    arbiter->SetRespawnTime(duration > 0 ? duration / IN_MILLISECONDS : 0);
+    arbiter->SetSpellId(spellInfo->Id);
+
+    spell->ExecuteLogEffectSummonObject(effIndex, arbiter);
+
+    challenger->AddGameObject(arbiter);
+    map->AddToMap(arbiter, true);
+
+    WorldPacket data(SMSG_DUEL_REQUESTED, 8 + 8);
+    data << arbiter->GetGUID();
+    data << challenger->GetGUID();
+    challenger->SendDirectMessage(&data);
+
+    challenger->SetGuidValue(PLAYER_DUEL_ARBITER, arbiter->GetGUID());
+    challenger->GetBotMgr()->SetDuelBotGuid(bot->GetGUID());
+    ai->OnDuelRequested(challenger, arbiter);
+    return true;
+}
+
+// the bot a bot or bot pet belongs to, if that bot is fighting a duel
+static Creature const* GetDuelingBot(Unit const* unit)
+{
+    if (!unit->IsNPCBotOrPet())
+        return nullptr;
+
+    Creature const* bot = unit->ToCreature();
+    if (unit->IsNPCBotPet())
+        bot = bot->GetBotPetAI() ? bot->GetBotPetAI()->GetPetsOwner() : nullptr;
+    if (!bot || !bot->IsNPCBot())
+        return nullptr;
+
+    bot_ai const* ai = bot->GetBotAI();
+    return ai && ai->IsDuelInProgress() ? bot : nullptr;
+}
+
+bool BotMgr::IsInBotDuel(Unit const* unit1, Unit const* unit2)
+{
+    Creature const* bot = GetDuelingBot(unit1);
+    Unit const* other = unit2;
+    if (!bot)
+    {
+        bot = GetDuelingBot(unit2);
+        other = unit1;
+    }
+
+    // the opponent and its pets fight the duel, its bots stay out of it
+    if (!bot || other->IsNPCBotOrPet())
+        return false;
+
+    Player const* player = other->GetCharmerOrOwnerPlayerOrPlayerItself();
+    return player && bot->GetBotAI()->IsInDuelWith(player);
+}
+
+Creature* BotMgr::GetBotDuelEndedBy(Unit* attacker, Unit* victim)
+{
+    if (!attacker || attacker == victim)
+        return nullptr;
+
+    if (victim->IsNPCBot())
+    {
+        // hit by the opponent or a unit it controls, or by their spell still on the way when the duel ended
+        Player const* player = attacker->IsNPCBotOrPet() ? nullptr : attacker->GetCharmerOrOwnerPlayerOrPlayerItself();
+        bot_ai const* ai = victim->ToCreature()->GetBotAI();
+        if (player && ai && (ai->IsInDuelWith(player) || ai->IsDuelLeftoverFrom(player)))
+            return victim->ToCreature();
+    }
+    else if (victim->IsPlayer() && attacker->IsNPCBotOrPet())
+    {
+        // the opponent hit by the bot or its pet
+        Creature* bot = attacker->ToCreature();
+        if (attacker->IsNPCBotPet())
+            bot = bot->GetBotPetAI() ? bot->GetBotPetAI()->GetPetsOwner() : nullptr;
+        bot_ai const* ai = bot && bot->IsNPCBot() ? bot->GetBotAI() : nullptr;
+        if (ai && (ai->IsInDuelWith(victim) || ai->IsDuelLeftoverFrom(victim)))
+            return bot;
+    }
+
+    return nullptr;
+}
+
+void BotMgr::EndBotDuel(Creature* bot, bool botWon)
+{
+    bot->GetBotAI()->EndDuel(botWon ? BOT_DUEL_BOT_WON : BOT_DUEL_PLAYER_WON);
+}
+
+void BotMgr::CancelBotDuel()
+{
+    if (Creature* bot = ObjectAccessor::GetCreature(*_owner, _duelBotGuid))
+    {
+        if (bot_ai* ai = bot->GetBotAI(); ai && ai->GetDuelOpponentGuid() == _owner->GetGUID())
+        {
+            // surrendered with /forfeit, or cancelled before the duel started
+            ai->EndDuel(ai->IsDuelInProgress() ? BOT_DUEL_BOT_WON : BOT_DUEL_INTERRUPTED);
+            return;
+        }
+    }
+
+    _clearBotDuel();
+}
+
+void BotMgr::_updateBotDuel()
+{
+    if (!_duelBotGuid)
+        return;
+
+    Creature* bot = ObjectAccessor::GetCreature(*_owner, _duelBotGuid);
+    if (bot_ai* ai = bot ? bot->GetBotAI() : nullptr; ai && ai->GetDuelOpponentGuid() == _owner->GetGUID())
+    {
+        // a dead bot's AI doesn't update
+        if (!bot->IsAlive())
+            ai->EndDuel(BOT_DUEL_INTERRUPTED);
+        return;
+    }
+
+    // the bot is gone (despawned, other map), it can't end the duel for us
+    _clearBotDuel();
+}
+
+void BotMgr::_clearBotDuel()
+{
+    _duelBotGuid.Clear();
+
+    if (_owner->duel)
+        return;
+
+    if (GameObject* arbiter = _owner->GetMap()->GetGameObject(_owner->GetGuidValue(PLAYER_DUEL_ARBITER)))
+        _owner->RemoveGameObject(arbiter, true);
+    _owner->SetGuidValue(PLAYER_DUEL_ARBITER, ObjectGuid::Empty);
+
+    WorldPacket data(SMSG_DUEL_COMPLETE, 1);
+    data << uint8(0);
+    _owner->SendDirectMessage(&data);
+}
+
 bool BotMgr::CanBotParryWhileCasting(Creature const* bot)
 {
     switch (bot->GetBotClass())
@@ -190,6 +365,7 @@ bool BotMgr::IsWanderingWorldBot(Creature const* bot)
 void BotMgr::Update(uint32 diff)
 {
     _dpstracker->Update(diff);
+    _updateBotDuel();
 
     if (!HaveBot())
         return;

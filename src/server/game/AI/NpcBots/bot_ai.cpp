@@ -3625,6 +3625,9 @@ bool bot_ai::CanBotAttack(Unit const* target, int8 byspell, bool secondary) cons
         return false;
     if (!target->InSamePhase(me) && !CanSeeEveryone())
         return false;
+    // a fight both sides agreed to: the checks below about starting fights don't apply, stealth and feign death do
+    if (IsInDuelWith(target))
+        return target->isTargetableForAttack(true, me) && me->IsValidAttackTarget(target);
     if (byspell != -1 && target->IsTotem())
         return false;
     if (target->CanHaveThreatList() && GetEngageTimer() > lastdiff)
@@ -3907,6 +3910,15 @@ std::pair<Unit*, Unit*> bot_ai::_getTargets(bool byspell, bool ranged, bool &res
 
     if (!CanBotAttackOnVehicle())
         return { nullptr, nullptr };
+
+    // duel: the opponent and nobody else
+    if (HasDuel())
+    {
+        Player* opponent = IsDuelInProgress() ? ObjectAccessor::GetPlayer(*me, _duelOpponentGuid) : nullptr;
+        if (opponent && CanBotAttack(opponent, byspell))
+            return { opponent, opponent };
+        return { nullptr, nullptr };
+    }
 
     Unit* mytar = me->GetVictim();
 
@@ -15906,6 +15918,7 @@ void bot_ai::JustExitedCombat()
 //killer may be NULL
 void bot_ai::JustDied(Unit* u)
 {
+    EndDuel(BOT_DUEL_INTERRUPTED);
     _chatter.OnDied(u);
 
     AbortTeleport();
@@ -17686,6 +17699,8 @@ bool bot_ai::GlobalUpdate(uint32 diff)
     if (!BotCfg::IsNpcBotModEnabled() || !BotDataMgr::AllBotsLoaded())
         return false;
 
+    _updateDuel(diff);
+
     if (IsWanderer())
     {
         if (Battleground* bg = GetBG())
@@ -18687,6 +18702,8 @@ void bot_ai::UpdateReviveTimer(uint32 diff)
 
 void bot_ai::Evade()
 {
+    if (HasDuel())
+        return;
     if (_atHome && !_evadeMode)
         return;
     if (evadeDelayTimer > lastdiff)
@@ -18950,6 +18967,230 @@ void bot_ai::PauseForTalking(uint32 duration)
     evadeDelayTimer = std::max(evadeDelayTimer, duration);
     if (me->isMoving() && !JumpingOrFalling())
         me->BotStopMovement();
+}
+
+bool bot_ai::CanAcceptDuel(Player const* challenger) const
+{
+    if (!IAmFree() || IsTempBot() || HasDuel() || !me->IsAlive() || me->IsInCombat() || IsCasting() || _duringTeleport ||
+        me->GetVehicle() || me->IsInFlight() || me->GetMap()->IsBattlegroundOrArena() || !me->InSamePhase(challenger) ||
+        me->IsHostileTo(challenger) || challenger->IsHostileTo(me))
+        return false;
+
+    // busy: on the way somewhere, telling a story, at a world event, travelling with a friend
+    switch (_activity.GetMode())
+    {
+        case BOT_ACTIVITY_STORY:
+        case BOT_ACTIVITY_EVENT:
+        case BOT_ACTIVITY_COMPANION:
+        case BOT_ACTIVITY_TRAVEL:
+            return false;
+        default:
+            return true;
+    }
+}
+
+void bot_ai::OnDuelRequested(Player* challenger, GameObject* arbiter)
+{
+    _duelOpponentGuid = challenger->GetGUID();
+    _duelArbiterGuid = arbiter->GetGUID();
+    _duelState = BOT_DUEL_STATE_CHALLENGED;
+    _duelTimer = urand(1500, 3000); // think about it for a moment
+    _duelOutOfBoundsTimer = 0;
+    _duelStartTime = 0;
+    _duelLeftoverTimer = 0;
+
+    // resting, gathering, errands: stand up and leave it
+    if (_activity.GetMode() != BOT_ACTIVITY_ACTIVE)
+        _activity.Stop();
+
+    if (me->isMoving() && !JumpingOrFalling())
+        me->BotStopMovement();
+    me->SetFacingToObject(challenger);
+}
+
+void bot_ai::_updateDuel(uint32 diff)
+{
+    if (_duelLeftoverTimer > diff)
+        _duelLeftoverTimer -= diff;
+    else
+        _duelLeftoverTimer = 0;
+
+    if (_duelState == BOT_DUEL_STATE_NONE)
+        return;
+
+    Player* opponent = ObjectAccessor::GetPlayer(*me, _duelOpponentGuid);
+    GameObject const* arbiter = me->GetMap()->GetGameObject(_duelArbiterGuid);
+    if (!opponent || !arbiter || !opponent->IsAlive() || !me->IsAlive() || !IAmFree() ||
+        !me->IsWithinDistInMap(arbiter, _duelState == BOT_DUEL_STATE_IN_PROGRESS ? 150.0f : 50.0f) ||
+        (_duelState != BOT_DUEL_STATE_IN_PROGRESS && me->IsInCombat()))
+    {
+        EndDuel(BOT_DUEL_INTERRUPTED);
+        return;
+    }
+
+    // somebody else attacks us: defend ourselves instead
+    if (_duelState == BOT_DUEL_STATE_IN_PROGRESS)
+    {
+        for (Unit const* attacker : me->getAttackers())
+        {
+            if (attacker->IsNPCBotOrPet() || attacker->GetCharmerOrOwnerPlayerOrPlayerItself() != opponent)
+            {
+                EndDuel(BOT_DUEL_INTERRUPTED);
+                return;
+            }
+        }
+    }
+
+    if (_duelTimer > diff)
+        _duelTimer -= diff;
+    else
+        _duelTimer = 0;
+
+    switch (_duelState)
+    {
+        case BOT_DUEL_STATE_CHALLENGED:
+            if (!_duelTimer)
+            {
+                _duelState = BOT_DUEL_STATE_COUNTDOWN;
+                _duelTimer = 3000;
+                opponent->SendDuelCountdown(3000);
+                me->SetFacingToObject(opponent);
+            }
+            break;
+        case BOT_DUEL_STATE_COUNTDOWN:
+            if (!_duelTimer)
+            {
+                _duelState = BOT_DUEL_STATE_IN_PROGRESS;
+                _duelStartTime = GameTime::GetGameTime().count();
+                _duelTimer = 5 * MINUTE * IN_MILLISECONDS;
+                // the opponent sees us as hostile from now on
+                me->ForceValuesUpdateAtIndex(UNIT_FIELD_FACTIONTEMPLATE);
+                if (botPet)
+                    botPet->ForceValuesUpdateAtIndex(UNIT_FIELD_FACTIONTEMPLATE);
+            }
+            break;
+        case BOT_DUEL_STATE_IN_PROGRESS:
+            if (!_duelTimer)
+            {
+                EndDuel(BOT_DUEL_INTERRUPTED);
+                return;
+            }
+            // the opponent has 10 seconds to come back to the duel flag
+            if (!_duelOutOfBoundsTimer)
+            {
+                if (!opponent->IsWithinDistInMap(arbiter, 50.0f))
+                {
+                    _duelOutOfBoundsTimer = 10 * IN_MILLISECONDS;
+                    WorldPacket data(SMSG_DUEL_OUTOFBOUNDS, 0);
+                    opponent->SendDirectMessage(&data);
+                }
+            }
+            else if (opponent->IsWithinDistInMap(arbiter, 40.0f))
+            {
+                _duelOutOfBoundsTimer = 0;
+                WorldPacket data(SMSG_DUEL_INBOUNDS, 0);
+                opponent->SendDirectMessage(&data);
+            }
+            else if (_duelOutOfBoundsTimer <= diff)
+                EndDuel(BOT_DUEL_PLAYER_FLED);
+            else
+                _duelOutOfBoundsTimer -= diff;
+            break;
+        default:
+            break;
+    }
+}
+
+void bot_ai::EndDuel(BotDuelResult result)
+{
+    if (_duelState == BOT_DUEL_STATE_NONE)
+        return;
+
+    bool started = _duelState == BOT_DUEL_STATE_IN_PROGRESS;
+    // first: no longer hostile to the opponent
+    _duelState = BOT_DUEL_STATE_NONE;
+
+    Player* opponent = ObjectAccessor::GetPlayer(*me, _duelOpponentGuid);
+    GameObject* arbiter = me->GetMap()->GetGameObject(_duelArbiterGuid);
+    if (opponent && opponent->GetBotMgr()->GetDuelBotGuid() == me->GetGUID())
+    {
+        bool botWon = result != BOT_DUEL_PLAYER_WON;
+
+        WorldPacket data(SMSG_DUEL_COMPLETE, 1);
+        data << uint8(result != BOT_DUEL_INTERRUPTED ? 1 : 0);
+        opponent->SendDirectMessage(&data);
+
+        if (result != BOT_DUEL_INTERRUPTED)
+        {
+            data.Initialize(SMSG_DUEL_WINNER, 1 + 20);
+            data << uint8(result == BOT_DUEL_PLAYER_FLED ? 1 : 0); // 0 = won, 1 = fled
+            data << (botWon ? me->GetName() : opponent->GetName());
+            data << (botWon ? opponent->GetName() : me->GetName());
+            me->SendMessageToSet(&data, true);
+        }
+
+        if (started)
+        {
+            opponent->CombatStopWithPets(true);
+            me->CombatStop(true);
+            if (botPet)
+                botPet->CombatStop(true);
+
+            auto removeDuelAuras = [startTime = _duelStartTime](Unit* target, ObjectGuid casterGuid) {
+                Unit::AuraApplicationMap& auras = target->GetAppliedAuras();
+                for (Unit::AuraApplicationMap::iterator itr = auras.begin(); itr != auras.end();)
+                {
+                    Aura const* aura = itr->second->GetBase();
+                    if (!itr->second->IsPositive() && aura->GetCasterGUID() == casterGuid && aura->GetApplyTime() >= startTime)
+                        target->RemoveAura(itr);
+                    else
+                        ++itr;
+                }
+            };
+            removeDuelAuras(opponent, me->GetGUID());
+            if (botPet)
+                removeDuelAuras(opponent, botPet->GetGUID());
+            removeDuelAuras(me, opponent->GetGUID());
+
+            if (opponent->GetComboTarget() == me)
+                opponent->ClearComboPoints();
+        }
+
+        if (arbiter)
+            opponent->RemoveGameObject(arbiter, true);
+        if (!opponent->duel)
+            opponent->SetGuidValue(PLAYER_DUEL_ARBITER, ObjectGuid::Empty);
+        opponent->GetBotMgr()->SetDuelBotGuid(ObjectGuid::Empty);
+
+        if (result != BOT_DUEL_INTERRUPTED)
+        {
+            Unit* winner = botWon ? static_cast<Unit*>(me) : opponent;
+            Unit* loser = botWon ? static_cast<Unit*>(opponent) : me;
+            if (result != BOT_DUEL_PLAYER_FLED)
+                loser->CastSpell(loser, 7267, true); // beg
+            winner->CastSpell(winner, 52852, true); // victory emote
+        }
+    }
+    else if (arbiter)
+        arbiter->Delete();
+
+    // the opponent sees us as friendly again, and nobody as tapped
+    if (started)
+    {
+        me->SetLootRecipient(nullptr);
+        me->ForceValuesUpdateAtIndex(UNIT_FIELD_FACTIONTEMPLATE);
+        if (botPet)
+            botPet->ForceValuesUpdateAtIndex(UNIT_FIELD_FACTIONTEMPLATE);
+
+        _duelLeftoverGuid = _duelOpponentGuid;
+        _duelLeftoverTimer = 4 * IN_MILLISECONDS;
+    }
+
+    _duelOpponentGuid.Clear();
+    _duelArbiterGuid.Clear();
+    _duelStartTime = 0;
+    _duelTimer = 0;
+    _duelOutOfBoundsTimer = 0;
 }
 
 void bot_ai::GetNextEvadeMovePoint(Position& pos, bool& use_path) const

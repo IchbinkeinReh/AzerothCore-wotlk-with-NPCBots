@@ -1250,6 +1250,12 @@ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage
         }
     }
 
+    //npcbot: a duel with a bot ends when the bot or its opponent has 1 or less hp
+    Creature* botDuelBot = damage >= (health - 1) ? BotMgr::GetBotDuelEndedBy(attacker, victim) : nullptr;
+    if (botDuelBot)
+        damage = health - 1;
+    //end npcbot
+
     if (attacker && attacker != victim)
     {
         if (Player* killer = attacker->GetCharmerOrOwnerPlayerOrPlayerItself())
@@ -1465,6 +1471,11 @@ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage
             he->CastSpell(he, 7267, true);                  // beg
             he->DuelComplete(DUEL_WON);
         }
+
+        //npcbot
+        if (botDuelBot)
+            BotMgr::EndBotDuel(botDuelBot, botDuelBot != victim);
+        //end npcbot
     }
 
     LOG_DEBUG("entities.unit", "DealDamageEnd returned {} damage", damage);
@@ -7276,6 +7287,9 @@ ReputationRank Unit::GetReactionTo(Unit const* target, bool checkOriginalFaction
         {
             if (IsInRaidWith(target))
                 return REP_FRIENDLY;
+            // duel between a player and a bot - always hostile to opponent
+            if (BotMgr::IsInBotDuel(this, target))
+                return REP_HOSTILE;
     //end npcbot
             if (selfPlayerOwner && targetPlayerOwner)
             {
@@ -11151,6 +11165,10 @@ bool Unit::_IsValidAttackTarget(Unit const* target, SpellInfo const* bySpell, Wo
             GetEntry() != WORLD_TRIGGER && (!obj || !obj->isType(TYPEMASK_GAMEOBJECT | TYPEMASK_DYNAMICOBJECT)))
             return false;
     }
+
+    // duel between a player and a bot - before the faction, pvp and sanctuary checks
+    if (BotMgr::IsInBotDuel(this, target))
+        return true;
     //end npcbot
 
     //npcbot: CvB, BvC case
@@ -17933,6 +17951,8 @@ void Unit::PatchValuesUpdate(ByteBuffer& valuesUpdateBuf, BuildValuesCachePosPoi
             valuesUpdateBuf.put(posPointers.UnitFieldFactionTemplatePos, uint32(target->GetFaction()));
         }
         //npcbot
+        else if (IsNPCBotOrPet() && BotMgr::IsInBotDuel(this, target))
+            valuesUpdateBuf.put(posPointers.UnitFieldFactionTemplatePos, uint32(FACTION_MONSTER)); // let the opponent attack
         else if (IsNPCBotOrPet() && IsInRaidWith(target))
         {
             FactionTemplateEntry const* ft1 = GetFactionTemplateEntry();

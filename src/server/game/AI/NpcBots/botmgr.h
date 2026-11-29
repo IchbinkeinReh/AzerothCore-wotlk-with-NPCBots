@@ -169,6 +169,15 @@ public:
     static bool IsWanderingWorldBot(Creature const* bot);
     static bool IsBotContestedPvP(Creature const* bot);
     static void SetBotContestedPvP(Creature const* bot);
+
+    //duels between players and free bots
+    static bool HandleBotDuelRequest(Spell* spell, uint8 effIndex, Player* challenger, Creature* bot);
+    static bool IsInBotDuel(Unit const* unit1, Unit const* unit2);
+    static Creature* GetBotDuelEndedBy(Unit* attacker, Unit* victim);
+    static void EndBotDuel(Creature* bot, bool botWon);
+    ObjectGuid GetDuelBotGuid() const { return _duelBotGuid; }
+    void SetDuelBotGuid(ObjectGuid guid) { _duelBotGuid = guid; }
+    void CancelBotDuel();
     bool RestrictBots(Creature const* bot, bool add) const;
     bool IsPartyInCombat(bool is_pvp) const;
     bool HasBotClass(uint8 botclass) const;
@@ -279,8 +288,11 @@ private:
     static void _reviveBot(Creature* bot, WorldLocation* dest = nullptr);
     void _setBotExactAttackRange(uint8 exactRange);
     static delayed_teleport_mutex_type* _getTpLock();
+    void _updateBotDuel();
+    void _clearBotDuel();
 
     Player* const _owner;
+    ObjectGuid _duelBotGuid;
     BotMap _bots;
     std::list<std::pair<ObjectGuid, BotRemoveType>> _delayedRemoveList;
     DPSTracker* const _dpstracker;

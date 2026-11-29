@@ -22,6 +22,10 @@
 #include "WorldPacket.h"
 #include "WorldSession.h"
 
+//npcbot
+#include "botmgr.h"
+//end npcbot
+
 void WorldSession::HandleDuelAcceptedOpcode(WorldPacket& recvPacket)
 {
     Player* player = GetPlayer();
@@ -55,6 +59,14 @@ void WorldSession::HandleDuelCancelledOpcode(WorldPacket& recvPacket)
 
     ObjectGuid guid;
     recvPacket >> guid;
+
+    //npcbot: duel with a bot
+    if (!player->duel && player->GetBotMgr()->GetDuelBotGuid())
+    {
+        player->GetBotMgr()->CancelBotDuel();
+        return;
+    }
+    //end npcbot
 
     // no duel requested
     if (!player->duel || player->duel->State == DUEL_STATE_COMPLETED)

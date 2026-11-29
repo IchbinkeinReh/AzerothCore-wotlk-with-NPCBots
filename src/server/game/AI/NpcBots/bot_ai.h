@@ -50,6 +50,22 @@ class WanderNode;
 
 using AoeSafeSpotsVec = std::vector<Position>;
 
+enum BotDuelState : uint8
+{
+    BOT_DUEL_STATE_NONE,
+    BOT_DUEL_STATE_CHALLENGED,
+    BOT_DUEL_STATE_COUNTDOWN,
+    BOT_DUEL_STATE_IN_PROGRESS
+};
+
+enum BotDuelResult : uint8
+{
+    BOT_DUEL_INTERRUPTED,
+    BOT_DUEL_BOT_WON,
+    BOT_DUEL_PLAYER_WON,
+    BOT_DUEL_PLAYER_FLED
+};
+
 class bot_ai : public CreatureAI
 {
 public:
@@ -213,6 +229,17 @@ public:
     // towns, capitals and sanctuaries: no fights between bots and players
     static bool IsInPeacefulArea(WorldObject const* obj);
     static bool IsFreeBot(Unit const* unit);
+
+    //duels: free bots accept a player's challenge
+    bool CanAcceptDuel(Player const* challenger) const;
+    void OnDuelRequested(Player* challenger, GameObject* arbiter);
+    void EndDuel(BotDuelResult result);
+    bool HasDuel() const { return _duelState != BOT_DUEL_STATE_NONE; }
+    bool IsDuelInProgress() const { return _duelState == BOT_DUEL_STATE_IN_PROGRESS; }
+    bool IsInDuelWith(Unit const* unit) const { return IsDuelInProgress() && unit->GetGUID() == _duelOpponentGuid; }
+    // a moment after the duel: spells of the former opponent may still be on the way
+    bool IsDuelLeftoverFrom(Unit const* unit) const { return _duelLeftoverTimer && unit->GetGUID() == _duelLeftoverGuid; }
+    ObjectGuid GetDuelOpponentGuid() const { return _duelOpponentGuid; }
     // the bot travelled on its own (flight path): it goes on from the closest wander node
     void RestartWanderingHere();
     // the bot uses its hearthstone to a wander node far away
@@ -743,6 +770,17 @@ private:
     uint32 itemsAutouseTimer{};
     uint32 evadeDelayTimer{};
     uint32 _talkTimer{};
+
+    //duels
+    void _updateDuel(uint32 diff);
+    ObjectGuid _duelOpponentGuid;
+    ObjectGuid _duelArbiterGuid;
+    time_t _duelStartTime{};
+    uint32 _duelTimer{};
+    uint32 _duelOutOfBoundsTimer{};
+    BotDuelState _duelState{BOT_DUEL_STATE_NONE};
+    ObjectGuid _duelLeftoverGuid;
+    uint32 _duelLeftoverTimer{};
     // detours of a wanderer on the way to its current node
     uint8 _wanderVariations{};
     uint32 indoorsTimer{};

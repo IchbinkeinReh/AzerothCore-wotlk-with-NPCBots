@@ -67,6 +67,10 @@
 //  see: https://github.com/azerothcore/azerothcore-wotlk/issues/9766
 #include "GridNotifiersImpl.h"
 
+//npcbot
+#include "botmgr.h"
+//end npcbot
+
 pEffect SpellEffects[TOTAL_SPELL_EFFECTS] =
 {
     &Spell::EffectNULL,                                     //  0
@@ -4548,6 +4552,14 @@ void Spell::EffectDuel(SpellEffIndex effIndex)
     if (effectHandleMode != SPELL_EFFECT_HANDLE_HIT_TARGET)
         return;
 
+    //npcbot: free bots accept a duel
+    if (unitTarget && unitTarget->IsNPCBot() && unitCaster->IsPlayer())
+    {
+        BotMgr::HandleBotDuelRequest(this, effIndex, unitCaster->ToPlayer(), unitTarget->ToCreature());
+        return;
+    }
+    //end npcbot
+
     if (!unitTarget || !unitCaster->IsPlayer() || !unitTarget->IsPlayer())
         return;
 
@@ -4557,6 +4569,11 @@ void Spell::EffectDuel(SpellEffIndex effIndex)
     // caster or target already have requested duel
     if (caster->duel || target->duel || !target->GetSocial() || target->GetSocial()->HasIgnore(caster->GetGUID()))
         return;
+
+    //npcbot: or fight a duel with a bot
+    if (caster->GetBotMgr()->GetDuelBotGuid() || target->GetBotMgr()->GetDuelBotGuid())
+        return;
+    //end npcbot
 
     // Players can only fight a duel in zones with this flag
     AreaTableEntry const* casterAreaEntry = sAreaTableStore.LookupEntry(caster->GetAreaId());
