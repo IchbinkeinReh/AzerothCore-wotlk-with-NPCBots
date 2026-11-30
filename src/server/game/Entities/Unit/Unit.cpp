@@ -7285,6 +7285,12 @@ ReputationRank Unit::GetReactionTo(Unit const* target, bool checkOriginalFaction
     {
         if (target->HasUnitFlag(UNIT_FLAG_PLAYER_CONTROLLED) || target->IsNPCBotOrPet())
         {
+            // duel - always hostile to opponent, also in the same group: the duel check below comes after this raid
+            // check; bots of the duelists stay out of it
+            if (!IsNPCBotOrPet() && !target->IsNPCBotOrPet() && selfPlayerOwner && targetPlayerOwner &&
+                selfPlayerOwner->duel && selfPlayerOwner->duel->Opponent == targetPlayerOwner &&
+                selfPlayerOwner->duel->State == DUEL_STATE_IN_PROGRESS)
+                return REP_HOSTILE;
             if (IsInRaidWith(target))
                 return REP_FRIENDLY;
             // duel between a player and a bot - always hostile to opponent
