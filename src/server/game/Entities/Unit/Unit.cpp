@@ -7291,11 +7291,11 @@ ReputationRank Unit::GetReactionTo(Unit const* target, bool checkOriginalFaction
                 selfPlayerOwner->duel && selfPlayerOwner->duel->Opponent == targetPlayerOwner &&
                 selfPlayerOwner->duel->State == DUEL_STATE_IN_PROGRESS)
                 return REP_HOSTILE;
-            if (IsInRaidWith(target))
-                return REP_FRIENDLY;
-            // duel between a player and a bot - always hostile to opponent
+            // duel between a player and a bot - always hostile to opponent, also a bot in the player's group
             if (BotMgr::IsInBotDuel(this, target))
                 return REP_HOSTILE;
+            if (IsInRaidWith(target))
+                return REP_FRIENDLY;
     //end npcbot
             if (selfPlayerOwner && targetPlayerOwner)
             {
@@ -11394,6 +11394,11 @@ bool Unit::_IsValidAssistTarget(Unit const* target, SpellInfo const* bySpell) co
         }
     }
 
+    //npcbot: can't assist either side of a duel between a player and a bot
+    if (BotMgr::IsBotDuelAssistBlocked(this, target))
+        return false;
+    //end npcbot
+
     // can't assist non-friendly targets
     if (GetReactionTo(target) < REP_NEUTRAL
             && target->GetReactionTo(this) < REP_NEUTRAL
@@ -11984,7 +11989,13 @@ void Unit::AtTargetAttacked(Unit* target, bool canInitialAggro)
 
     Player* myPlayerOwner = GetCharmerOrOwnerPlayerOrPlayerItself();
     Player* targetPlayerOwner = target->GetCharmerOrOwnerPlayerOrPlayerItself();
+    //npcbot: a duel with a bot doesn't flag either, its owner is the player in its group or the player itself
+    /*
     if (myPlayerOwner && targetPlayerOwner && !(myPlayerOwner->duel && myPlayerOwner->duel->Opponent == targetPlayerOwner))
+    */
+    if (myPlayerOwner && targetPlayerOwner && !(myPlayerOwner->duel && myPlayerOwner->duel->Opponent == targetPlayerOwner) &&
+        !BotMgr::IsInBotDuel(this, target))
+    //end npcbot
     {
         myPlayerOwner->UpdatePvP(true);
         myPlayerOwner->SetContestedPvP(targetPlayerOwner);
@@ -17939,6 +17950,11 @@ void Unit::PatchValuesUpdate(ByteBuffer& valuesUpdateBuf, BuildValuesCachePosPoi
     // UNIT_FIELD_FACTIONTEMPLATE
     if (posPointers.UnitFieldFactionTemplatePos >= 0)
     {
+        //npcbot: let the opponent attack a bot in a duel, also one in its group
+        if (IsNPCBotOrPet() && BotMgr::IsInBotDuel(this, target))
+            valuesUpdateBuf.put(posPointers.UnitFieldFactionTemplatePos, uint32(FACTION_MONSTER));
+        else
+        //end npcbot
         if (IsControlledByPlayer() && target != this && sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_GROUP) && IsInRaidWith(target))
         {
             FactionTemplateEntry const* ft1 = GetFactionTemplateEntry();
@@ -17957,8 +17973,6 @@ void Unit::PatchValuesUpdate(ByteBuffer& valuesUpdateBuf, BuildValuesCachePosPoi
             valuesUpdateBuf.put(posPointers.UnitFieldFactionTemplatePos, uint32(target->GetFaction()));
         }
         //npcbot
-        else if (IsNPCBotOrPet() && BotMgr::IsInBotDuel(this, target))
-            valuesUpdateBuf.put(posPointers.UnitFieldFactionTemplatePos, uint32(FACTION_MONSTER)); // let the opponent attack
         else if (IsNPCBotOrPet() && IsInRaidWith(target))
         {
             FactionTemplateEntry const* ft1 = GetFactionTemplateEntry();

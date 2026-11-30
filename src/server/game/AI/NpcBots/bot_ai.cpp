@@ -18969,9 +18969,20 @@ void bot_ai::PauseForTalking(uint32 duration)
         me->BotStopMovement();
 }
 
+bool bot_ai::IsDuelPartner(Player const* player) const
+{
+    // free bots, and bots in the player's own group
+    Group const* group = me->GetBotGroup();
+    return IAmFree() || (group && group == player->GetGroup());
+}
+
 bool bot_ai::CanAcceptDuel(Player const* challenger) const
 {
-    if (!IAmFree() || IsTempBot() || HasDuel() || !me->IsAlive() || me->IsInCombat() || IsCasting() || _duringTeleport ||
+    // a GM's bots and GMs can't be attacked
+    if (!IsDuelPartner(challenger) || challenger->IsGameMaster() || (me->IsControlledByPlayer() && me->GetFaction() == 35))
+        return false;
+
+    if (IsTempBot() || HasDuel() || !me->IsAlive() || me->IsInCombat() || IsCasting() || _duringTeleport ||
         me->GetVehicle() || me->IsInFlight() || me->GetMap()->IsBattlegroundOrArena() || !me->InSamePhase(challenger) ||
         me->IsHostileTo(challenger) || challenger->IsHostileTo(me))
         return false;
@@ -19020,7 +19031,7 @@ void bot_ai::_updateDuel(uint32 diff)
 
     Player* opponent = ObjectAccessor::GetPlayer(*me, _duelOpponentGuid);
     GameObject const* arbiter = me->GetMap()->GetGameObject(_duelArbiterGuid);
-    if (!opponent || !arbiter || !opponent->IsAlive() || !me->IsAlive() || !IAmFree() ||
+    if (!opponent || !arbiter || !opponent->IsAlive() || !me->IsAlive() || !IsDuelPartner(opponent) ||
         !me->IsWithinDistInMap(arbiter, _duelState == BOT_DUEL_STATE_IN_PROGRESS ? 150.0f : 50.0f) ||
         (_duelState != BOT_DUEL_STATE_IN_PROGRESS && me->IsInCombat()))
     {

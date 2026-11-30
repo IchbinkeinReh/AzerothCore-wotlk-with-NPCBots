@@ -265,6 +265,28 @@ bool BotMgr::IsInBotDuel(Unit const* unit1, Unit const* unit2)
     return player && bot->GetBotAI()->IsInDuelWith(player);
 }
 
+// nobody else helps either side of a duel, as in a duel between players
+bool BotMgr::IsBotDuelAssistBlocked(Unit const* assister, Unit const* target)
+{
+    // the bot's side: the bot and its pet
+    if (Creature const* bot = GetDuelingBot(target))
+        return GetDuelingBot(assister) != bot;
+
+    // the player's side: the player and the units it controls, not its bots
+    if (target->IsNPCBotOrPet())
+        return false;
+
+    Player const* player = target->GetCharmerOrOwnerPlayerOrPlayerItself();
+    if (!player || !player->GetBotMgr()->GetDuelBotGuid())
+        return false;
+
+    Creature const* bot = ObjectAccessor::GetCreature(*player, player->GetBotMgr()->GetDuelBotGuid());
+    if (!bot || !bot->GetBotAI() || !bot->GetBotAI()->IsInDuelWith(player))
+        return false;
+
+    return assister->IsNPCBotOrPet() || assister->GetCharmerOrOwnerPlayerOrPlayerItself() != player;
+}
+
 Creature* BotMgr::GetBotDuelEndedBy(Unit* attacker, Unit* victim)
 {
     if (!attacker || attacker == victim)

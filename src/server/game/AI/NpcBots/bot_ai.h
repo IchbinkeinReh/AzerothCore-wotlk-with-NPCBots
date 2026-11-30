@@ -230,7 +230,8 @@ public:
     static bool IsInPeacefulArea(WorldObject const* obj);
     static bool IsFreeBot(Unit const* unit);
 
-    //duels: free bots accept a player's challenge
+    //duels: free bots and bots in the player's group accept a player's challenge
+    bool IsDuelPartner(Player const* player) const;
     bool CanAcceptDuel(Player const* challenger) const;
     void OnDuelRequested(Player* challenger, GameObject* arbiter);
     void EndDuel(BotDuelResult result);

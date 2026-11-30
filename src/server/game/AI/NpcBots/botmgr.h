@@ -173,6 +173,7 @@ public:
     //duels between players and free bots
     static bool HandleBotDuelRequest(Spell* spell, uint8 effIndex, Player* challenger, Creature* bot);
     static bool IsInBotDuel(Unit const* unit1, Unit const* unit2);
+    static bool IsBotDuelAssistBlocked(Unit const* assister, Unit const* target);
     static Creature* GetBotDuelEndedBy(Unit* attacker, Unit* victim);
     static void EndBotDuel(Creature* bot, bool botWon);
     ObjectGuid GetDuelBotGuid() const { return _duelBotGuid; }
