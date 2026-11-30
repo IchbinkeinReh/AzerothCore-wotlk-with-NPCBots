@@ -1716,7 +1716,8 @@ void BotMgr::BuildBotPartyMemberStatsPacket(ObjectGuid bot_guid, WorldPacket* da
     *data << uint16(bot->GetPower(powerType));            // GROUP_UPDATE_FLAG_CUR_POWER
     *data << uint16(bot->GetMaxPower(powerType));         // GROUP_UPDATE_FLAG_MAX_POWER
     *data << uint16(bot->GetLevel());                     // GROUP_UPDATE_FLAG_LEVEL
-    *data << uint16(bot->GetZoneId());                    // GROUP_UPDATE_FLAG_ZONE
+    // a bot between maps has no map to look up its zone in
+    *data << uint16(bot->IsInWorld() ? bot->GetZoneId() : bot->GetBotAI()->GetLastZoneId()); // GROUP_UPDATE_FLAG_ZONE
     *data << uint16(bot->GetPositionX());                 // GROUP_UPDATE_FLAG_POSITION
     *data << uint16(bot->GetPositionY());                 // GROUP_UPDATE_FLAG_POSITION
 

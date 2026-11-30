@@ -1292,7 +1292,8 @@ namespace
         std::array<std::vector<Creature*>, 2> bots;
         for (Creature const* cbot : BotDataMgr::GetExistingNPCBots())
         {
-            if (cbot->GetMap() != map || !IsFreeWanderer(cbot) || cbot->GetZoneId() != zoneId)
+            // owned bots are in this list too, one following its owner between maps has no map
+            if (!cbot->IsInWorld() || cbot->GetMap() != map || !IsFreeWanderer(cbot) || cbot->GetZoneId() != zoneId)
                 continue;
             TeamId team = BotDataMgr::GetTeamIdForFaction(cbot->GetFaction());
             if (team == TEAM_ALLIANCE || team == TEAM_HORDE)
