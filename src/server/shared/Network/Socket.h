@@ -201,6 +201,9 @@ public:
 
 protected:
     virtual void OnClose() { }
+    //npcbot: the read or write error that closed the connection, empty if it was closed on purpose
+    [[nodiscard]] boost::system::error_code const& GetCloseError() const { return _closeError; }
+    //end npcbot
     virtual SocketReadCallbackResult ReadHandler() = 0;
 
     bool AsyncProcessQueue()
@@ -238,6 +241,9 @@ private:
     {
         if (error)
         {
+            //npcbot: remember what closed the connection, for the close log
+            _closeError = error;
+            //end npcbot
             CloseSocket();
             return;
         }
@@ -253,6 +259,9 @@ private:
     {
         if (error)
         {
+            //npcbot: remember what closed the connection, for the close log
+            _closeError = error;
+            //end npcbot
             CloseSocket();
             return;
         }
@@ -376,7 +385,12 @@ private:
                 CloseSocket();
         }
         else
+        {
+            //npcbot: remember what closed the connection, for the close log
+            _closeError = error;
+            //end npcbot
             CloseSocket();
+        }
     }
 
 #else
@@ -456,6 +470,10 @@ private:
     bool _isWritingAsync;
 
     ProxyHeaderReadingState _proxyHeaderReadingState;
+
+    //npcbot
+    boost::system::error_code _closeError;
+    //end npcbot
 };
 
 #endif // __SOCKET_H__

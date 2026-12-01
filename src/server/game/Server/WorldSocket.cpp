@@ -234,10 +234,29 @@ void WorldSocket::HandleSendAuthSession()
 
 void WorldSocket::OnClose()
 {
+    //npcbot: log every closed connection of an account, kicks and idle closes log their reason before
+    uint32 accountId = 0;
+    //end npcbot
     {
         std::lock_guard<std::mutex> sessionGuard(_worldSessionLock);
+        //npcbot
+        if (_worldSession)
+            accountId = _worldSession->GetAccountId();
+        //end npcbot
         _worldSession = nullptr;
     }
+
+    //npcbot
+    if (accountId)
+    {
+        std::string address = GetRemoteIpAddress().to_string();
+        if (GetCloseError())
+            LOG_INFO("network.close", "Account {} ({}): connection closed: {} ({})", accountId, address,
+                GetCloseError().message(), GetCloseError().value());
+        else
+            LOG_INFO("network.close", "Account {} ({}): connection closed by the server", accountId, address);
+    }
+    //end npcbot
 }
 
 SocketReadCallbackResult WorldSocket::ReadHandler()

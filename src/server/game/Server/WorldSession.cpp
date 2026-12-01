@@ -392,8 +392,19 @@ bool WorldSession::Update(uint32 diff, PacketFilter& updater)
     ///- Before we process anything:
     /// If necessary, kick the player because the client didn't send anything for too long
     /// (or they've been idling in character select)
+    //npcbot: log it, once
+    /*
     if (m_Socket && IsConnectionIdle() && !HasPermission(rbac::RBAC_PERM_IGNORE_IDLE_CONNECTION))
         m_Socket->CloseSocket();
+    */
+    if (m_Socket && m_Socket->IsOpen() && IsConnectionIdle() && !HasPermission(rbac::RBAC_PERM_IGNORE_IDLE_CONNECTION))
+    {
+        uint32 idleTime = sWorld->getIntConfig(_player ? CONFIG_SOCKET_TIMEOUTTIME_ACTIVE : CONFIG_SOCKET_TIMEOUTTIME);
+        LOG_INFO("network.kick", "Account: {} Character: '{}' {} closed for idling: nothing but pings for {} s",
+            GetAccountId(), _player ? _player->GetName() : "<none>", GetRemoteAddress(), idleTime / IN_MILLISECONDS);
+        m_Socket->CloseSocket();
+    }
+    //end npcbot
 
     if (updater.ProcessUnsafe())
         UpdateTimeOutTime(diff);
