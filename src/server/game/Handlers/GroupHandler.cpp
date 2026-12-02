@@ -499,6 +499,15 @@ void WorldSession::HandleGroupSetLeaderOpcode(WorldPacket& recvData)
     Player* player = ObjectAccessor::FindConnectedPlayer(guid);
     Group* group = GetPlayer()->GetGroup();
 
+    //npcbot: a bot cannot lead the group, tell the leader instead of ignoring the request
+    if (!player && group && group->IsLeader(GetPlayer()->GetGUID()) && guid.IsCreature() && group->IsMember(guid))
+    {
+        ChatHandler(this).SendNotification(GetSessionDbLocaleIndex() == LOCALE_deDE ?
+            "Bots können nicht Gruppenleiter sein." : "Bots cannot lead the group.");
+        return;
+    }
+    //end npcbot
+
     if (!group || !player)
         return;
 
