@@ -662,7 +662,12 @@ bool WorldSession::ProcessMovementInfo(MovementInfo& movementInfo, Unit* mover, 
 
     if (movementInfo.GetMovementFlags() & MOVEMENTFLAG_MASK_MOVING_OR_TURN)
     {
+        //npcbot: only a sitting or sleeping unit stands up, else every move packet resends the stand state
+        /*
         if (mover->IsStandState())
+        */
+        if (mover->IsStandUpOnMovementState())
+        //end npcbot
             mover->SetStandState(UNIT_STAND_STATE_STAND);
         mover->SetUInt32Value(UNIT_NPC_EMOTESTATE, EMOTE_ONESHOT_NONE);
     }
