@@ -6822,7 +6822,12 @@ void Player::PrettyPrintRequirementsQuestList(std::vector<ProgressionRequirement
         stream << questTitle;
         stream << "]|h|r";
 
+        //npcbot: the notes are English only
+        /*
         if (missingReq->note.empty())
+        */
+        if (missingReq->note.empty() || loc_idx != LOCALE_enUS)
+        //end npcbot
         {
             ChatHandler(GetSession()).PSendSysMessage("    - {}", stream.str());
         }
@@ -7042,6 +7047,8 @@ bool Player::Satisfy(DungeonProgressionRequirements const* ar, uint32 target_map
                 else if (requirementPrintMode == 1)
                 {
                     //Blizzlike method of printing out the requirements
+                    //npcbot: the notes are English only, other locales get the localized quest list instead
+                    /*
                     if (missingPlayerQuests.size() && !missingPlayerQuests[0]->note.empty())
                     {
                         ChatHandler(GetSession()).PSendSysMessage("{}", missingPlayerQuests[0]->note);
@@ -7050,6 +7057,28 @@ bool Player::Satisfy(DungeonProgressionRequirements const* ar, uint32 target_map
                     {
                         ChatHandler(GetSession()).PSendSysMessage("{}", missingLeaderQuests[0]->note);
                     }
+                    */
+                    bool const noteLocale = GetSession()->GetSessionDbLocaleIndex() == LOCALE_enUS;
+                    if (missingPlayerQuests.size() && !missingPlayerQuests[0]->note.empty() && noteLocale)
+                    {
+                        ChatHandler(GetSession()).PSendSysMessage("{}", missingPlayerQuests[0]->note);
+                    }
+                    else if (missingLeaderQuests.size() && !missingLeaderQuests[0]->note.empty() && noteLocale)
+                    {
+                        ChatHandler(GetSession()).PSendSysMessage("{}", missingLeaderQuests[0]->note);
+                    }
+                    else if (missingPlayerQuests.size() && !missingPlayerQuests[0]->note.empty())
+                    {
+                        ChatHandler(GetSession()).SendSysMessage(LANG_ACCESS_REQUIREMENT_COMPLETE_QUESTS);
+                        PrettyPrintRequirementsQuestList({ missingPlayerQuests[0] });
+                    }
+                    else if (missingLeaderQuests.size() && !missingLeaderQuests[0]->note.empty())
+                    {
+                        ChatHandler(GetSession()).PSendSysMessage(LANG_ACCESS_REQUIREMENT_LEADER_COMPLETE_QUESTS,
+                            leaderName);
+                        PrettyPrintRequirementsQuestList({ missingLeaderQuests[0] });
+                    }
+                    //end npcbot
                     else if (mapDiff->hasErrorMessage)
                     {
                         // if (missingAchievement) covered by this case
