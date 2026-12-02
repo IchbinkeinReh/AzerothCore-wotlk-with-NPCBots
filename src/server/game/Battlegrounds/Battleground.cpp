@@ -198,6 +198,10 @@ Battleground::Battleground()
     m_PrematureCountDown = false;
     m_PrematureCountDownTimer = 0;
 
+    //npcbot
+    _botsOnlyTimer = 0;
+    //end npcbot
+
     m_HonorMode = BG_NORMAL;
 
     m_SetupCompleted = false;
@@ -305,14 +309,18 @@ void Battleground::Update(uint32 diff)
     }
 
     //npcbot: end BG if no real players exist
-    if (GetStatus() != STATUS_WAIT_LEAVE)
+    // bots often arrive before the invited players, so wait until an invite would have expired and the player loaded
+    if (GetStatus() != STATUS_WAIT_LEAVE && m_Players.empty() && !m_Bots.empty())
     {
-        if (m_Players.empty() && !m_Bots.empty())
+        _botsOnlyTimer += diff;
+        if (_botsOnlyTimer >= INVITE_ACCEPT_WAIT_TIME + 30 * IN_MILLISECONDS)
         {
             EndNow();
             return;
         }
     }
+    else
+        _botsOnlyTimer = 0;
     //end npcbot
 
     switch (GetStatus())

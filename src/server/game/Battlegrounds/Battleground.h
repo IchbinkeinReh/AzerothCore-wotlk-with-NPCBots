@@ -662,6 +662,7 @@ protected:
     //npcbot
     BattlegroundScoreMap BotScores;
     BattlegroundBotMap m_Bots;
+    uint32 _botsOnlyTimer;
     //end npcbot
     // must be implemented in BG subclass
     virtual void RemovePlayer(Player* /*player*/) {}
