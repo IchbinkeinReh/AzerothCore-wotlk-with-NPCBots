@@ -43,12 +43,24 @@ void WorldSession::HandleAddFriendOpcode(WorldPacket& recv_data)
     recv_data >> friendName;
     recv_data >> friendNote;
 
+    //npcbot: answer an unknown name (also a bot's) instead of leaving the client waiting
+    /*
     if (!normalizePlayerName(friendName))
         return;
 
     ObjectGuid friendGuid = sCharacterCache->GetCharacterGuidByName(friendName);
     if (!friendGuid)
         return;
+    */
+    ObjectGuid friendGuid;
+    if (normalizePlayerName(friendName))
+        friendGuid = sCharacterCache->GetCharacterGuidByName(friendName);
+    if (!friendGuid)
+    {
+        sSocialMgr->SendFriendStatus(GetPlayer(), FRIEND_NOT_FOUND, ObjectGuid::Empty, false);
+        return;
+    }
+    //end npcbot
 
     CharacterCacheEntry const* playerData = sCharacterCache->GetCharacterCacheByGuid(friendGuid);
     if (!playerData)
@@ -107,6 +119,8 @@ void WorldSession::HandleAddIgnoreOpcode(WorldPacket& recv_data)
 
     recv_data >> ignoreName;
 
+    //npcbot: answer an unknown name (also a bot's) instead of leaving the client waiting
+    /*
     if (!normalizePlayerName(ignoreName))
         return;
 
@@ -115,6 +129,18 @@ void WorldSession::HandleAddIgnoreOpcode(WorldPacket& recv_data)
     ObjectGuid ignoreGuid = sCharacterCache->GetCharacterGuidByName(ignoreName);
     if (!ignoreGuid)
         return;
+    */
+    LOG_DEBUG("network", "WORLD: {} asked to Ignore: '{}'", GetPlayer()->GetName(), ignoreName);
+
+    ObjectGuid ignoreGuid;
+    if (normalizePlayerName(ignoreName))
+        ignoreGuid = sCharacterCache->GetCharacterGuidByName(ignoreName);
+    if (!ignoreGuid)
+    {
+        sSocialMgr->SendFriendStatus(GetPlayer(), FRIEND_IGNORE_NOT_FOUND, ObjectGuid::Empty, false);
+        return;
+    }
+    //end npcbot
 
     FriendsResult ignoreResult;
 
