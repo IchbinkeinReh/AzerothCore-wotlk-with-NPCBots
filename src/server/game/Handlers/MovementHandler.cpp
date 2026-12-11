@@ -626,6 +626,14 @@ bool WorldSession::ProcessMovementInfo(MovementInfo& movementInfo, Unit* mover, 
             movementInfo.transport.guid = mover->m_movementInfo.transport.guid;
             movementInfo.transport.pos.Relocate(mover->m_movementInfo.transport.pos.GetPositionX(), mover->m_movementInfo.transport.pos.GetPositionY(), mover->m_movementInfo.transport.pos.GetPositionZ());
             movementInfo.transport.seat = mover->m_movementInfo.transport.seat;
+
+            //npcbot: the client of a seat that rides on a vehicle leaves out the transport flag; without it every
+            // client that loads the seat later shows it detached from its vehicle
+            if (mover->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_ONTRANSPORT))
+                movementInfo.AddMovementFlag(MOVEMENTFLAG_ONTRANSPORT);
+            else
+                movementInfo.RemoveMovementFlag(MOVEMENTFLAG_ONTRANSPORT);
+            //end npcbot
         }
     }
 
@@ -814,6 +822,11 @@ void WorldSession::HandleMoveNotActiveMover(WorldPacket& recvData)
     MovementInfo mi;
     mi.guid = old_mover_guid;
     ReadMovementInfo(recvData, &mi);
+
+    //npcbot: keep the server's movement info of a seat that rides on a vehicle, the client sends it without transport
+    if (_player->m_mover->IsCreature() && _player->m_mover->GetVehicle())
+        return;
+    //end npcbot
 
     _player->m_mover->m_movementInfo = mi;
 }

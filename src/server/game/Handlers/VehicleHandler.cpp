@@ -101,7 +101,14 @@ void WorldSession::HandleChangeSeatsOnControlledVehicle(WorldPacket& recvData)
                 MovementInfo movementInfo;
                 movementInfo.guid = guid;
                 ReadMovementInfo(recvData, &movementInfo);
+                //npcbot: keep the server's movement info of a seat that rides on a vehicle, the client sends it
+                // without transport
+                /*
                 vehicle_base->m_movementInfo = movementInfo;
+                */
+                if (!vehicle_base->GetVehicle())
+                    vehicle_base->m_movementInfo = movementInfo;
+                //end npcbot
 
                 ObjectGuid accessory;        //  accessory guid
                 recvData >> accessory.ReadAsPacked();
