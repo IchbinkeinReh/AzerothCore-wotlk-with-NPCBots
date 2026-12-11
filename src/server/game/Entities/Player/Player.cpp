@@ -13449,13 +13449,7 @@ void Player::SetClientControl(Unit* target, bool allowMove, bool packetOnly /*= 
     if (!target->IsCreature())
         return;
 
-    //npcbot: a seat that rides on another vehicle (Ulduar demolisher mechanic seat, siege turret) was rooted while
-    // nobody controlled it; send the root to the new controller too, else it drives the seat off the vehicle
-    /*
     if (allowMove && target->HasUnitFlag(UNIT_FLAG_DISABLE_MOVE))
-    */
-    if (allowMove && (target->HasUnitFlag(UNIT_FLAG_DISABLE_MOVE) || target->GetVehicle()))
-    //end npcbot
     {
         target->ClearUnitState(UNIT_STATE_ROOT);
         target->SetControlled(true, UNIT_STATE_ROOT);
